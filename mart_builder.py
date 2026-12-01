@@ -463,7 +463,11 @@ def build_analysis_mart(
         ])
         _write_table(con, "mart_metadata", meta, ["key"])
         con.commit()
+    # Separate overlay preserves the official 20-industry taxonomy and totals.
+    from content_trade import MAPPING, build_content_mart
+    content = build_content_mart(raw_db, mart_db) if MAPPING.exists() else {}
     return {
+        **content,
         "top20_rows": len(top20),
         "middle_rows": len(middle),
         "product_rows": len(product),

@@ -1,0 +1,54 @@
+name: K콘텐츠 분류 Mart 반영
+on:
+  push:
+    paths:
+      - content_trade.py
+      - data/content_hs_mapping.csv
+      - scripts/build_content_snapshot.py
+      - .github/workflows/refresh-content.yml
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency:
+  group: investment-advisor-data-refresh
+  cancel-in-progress: false
+jobs:
+  content:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          filter: blob:none
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /*
+            !/data/
+            /data/share_snapshot.sqlite.gz
+            /data/content_hs_mapping.csv
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install pandas numpy
+      - name: 최신 원본 DB 복원
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download data-state --pattern raw-state.zip
+          unzip -o raw-state.zip investment_advisor.sqlite -d data
+      - name: 기존 집계를 보존하고 K콘텐츠 원자료 추가
+        run: python scripts/build_content_snapshot.py
+      - name: 검증된 스냅샷 반영
+        run: |
+          git config user.name github-actions[bot]
+          git config user.email 41898282+github-actions[bot]@users.noreply.github.com
+          git add --sparse -f data/share_snapshot.sqlite.gz
+          python - <<'PY'
+          import json,subprocess
+          manifest=json.load(open('data/share_snapshot.sqlite.gz'))
+          for part in manifest['parts']:
+              subprocess.run(['git','add','--sparse','-f','data/'+part['name']],check=True)
+          PY
+          git diff --cached --quiet || git commit -m "data: add verified physical K-content trade overlay"
+          git pull --rebase --autostash origin main
+          git push

@@ -45,6 +45,13 @@ FLASH_SEED = DATA_DIR / "export_flash_seed.csv"
 FLASH_CACHE = DATA_DIR / "export_flash_cache.csv"
 PROVISIONAL_CACHE = DATA_DIR / "export_provisional.csv"
 
+# Keep the former analysis tools available while making the approved workspace
+# the default Streamlit entrypoint. Collection and Mart modules stay unchanged.
+if st.query_params.get("view") != "legacy":
+    from research_workspace import render_workspace
+    render_workspace()
+    st.stop()
+
 st.set_page_config(page_title="Investment Advisor Tool v4.1", page_icon="📈", layout="wide")
 st.markdown(
     """
