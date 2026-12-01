@@ -17,7 +17,7 @@ def fixture_mart(path):
         cn=content.copy();cn['country_code']='CN';cn.export_usd=50
         content=pd.concat([content,cn]);content.to_sql('mart_content_trade_monthly',c,index=False)
         content['hsk10']='8523491040';content['hsk_name']='음성만 기록';content.to_sql('mart_content_hs_monthly',c,index=False)
-        cycle=pd.DataFrame({'date':dates,'ksic_code':'C261','ksic_name':'반도체 제조업','production_index':range(100,100+len(dates)),'shipment_index':range(110,110+len(dates)),'inventory_index':range(90,90+len(dates))});cycle.to_sql('mart_kosis_cycle_monthly',c,index=False)
+        cycle=pd.DataFrame({'date':dates,'ksic_code':'C261','production_index':range(100,100+len(dates)),'shipment_index':range(110,110+len(dates)),'inventory_index':range(90,90+len(dates))});cycle.to_sql('mart_kosis_cycle_monthly',c,index=False)
     return path
 
 def test_streamlit_real_controls_and_source_downloads(tmp_path,monkeypatch):
@@ -45,3 +45,18 @@ def test_kosis_page_uses_actual_latest_month(tmp_path,monkeypatch):
     assert not app.exception
     assert app.text_input(key='auto_end_경기순환').value=='2026-10'
     assert len(app.metric)==4
+
+def test_both_cycle_pages_switch_metrics_and_scatter_to_mom(tmp_path,monkeypatch):
+    monkeypatch.setenv('IA_MART_PATH',str(fixture_mart(tmp_path/'mart.sqlite')))
+    app=AppTest.from_file(str(Path(__file__).resolve().parents[1]/'app.py'),default_timeout=30).run()
+    for page in ['경기순환','재고순환']:
+        app.radio(key='workspace_page').set_value(page).run()
+        assert not app.exception
+        app.radio(key='workspace_basis').set_value('MoM').run()
+        assert not app.exception
+        assert all('MoM' in m.label for m in app.metric)
+        assert all('YoY 고정' not in x.value for x in app.caption)
+        if page=='재고순환':
+            assert 'shipment_rate' in app.dataframe[0].value.columns
+        app.radio(key='workspace_basis').set_value('YoY').run()
+        assert not app.exception

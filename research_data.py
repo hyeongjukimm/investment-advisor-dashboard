@@ -107,3 +107,26 @@ def market_input(frame,page):
     keys=['date','ticker']+(['investor'] if page=='수급' else [])
     if d.duplicated(keys).any():raise ValueError('날짜·종목·투자자 중복 행이 있습니다.')
     return d
+
+def cycle_options(raw,links):
+    """The production Mart stores codes only; display names belong to the bridge."""
+    codes=raw[['ksic_code']].drop_duplicates().copy();codes.ksic_code=codes.ksic_code.astype(str)
+    if links is None or links.empty:return codes.assign(ksic_name=codes.ksic_code)
+    names=links[['ksic_code','ksic_name']].drop_duplicates('ksic_code').copy();names.ksic_code=names.ksic_code.astype(str)
+    return codes.merge(names,on='ksic_code',how='inner').sort_values('ksic_code')
+
+def industry_cycles(raw,links,end,basis):
+    """Recompute selected-basis rates before selecting a month and weighting KSICs."""
+    parts=[cycle_series(g).assign(ksic_code=code) for code,g in raw.groupby('ksic_code')]
+    if not parts:return pd.DataFrame()
+    data=pd.concat(parts,ignore_index=True);data=data[data.date<=pd.Period(end,'M').end_time]
+    if data.empty:return pd.DataFrame()
+    data=data[data.date==data.date.max()];data=data.merge(links,on='ksic_code',how='inner')
+    records=[]
+    for item,g in data.groupby('export_item'):
+        out={'date':g.date.iloc[0],'item20':item}
+        for prefix in ['production','shipment','inventory']:
+            vals=pd.to_numeric(g[prefix+'_'+basis.lower()],errors='coerce');weights=pd.to_numeric(g.weight,errors='coerce');ok=vals.notna()&weights.gt(0)
+            out[prefix+'_rate']=(vals[ok]*weights[ok]).sum()/weights[ok].sum() if ok.any() else np.nan
+        out['inventory_cycle']=out['shipment_rate']-out['inventory_rate'];records.append(out)
+    return pd.DataFrame(records)

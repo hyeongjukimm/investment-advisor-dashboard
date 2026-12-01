@@ -7,7 +7,7 @@ import plotly.graph_objects as go
 from plotly.subplots import make_subplots
 import streamlit as st
 from snapshot_storage import materialize_snapshot
-from research_data import bounds,metadata,read_sql,table_exists,trade_rows,trade_series,period_rows,source_csv,raw_columns,cycle_series,market_input,recover_snapshot_parts
+from research_data import bounds,metadata,read_sql,table_exists,trade_rows,trade_series,period_rows,source_csv,raw_columns,cycle_series,market_input,recover_snapshot_parts,cycle_options,industry_cycles
 
 ROOT=Path(__file__).resolve().parent;DATA=ROOT/'data'
 PAGES=['종합현황','품목 모니터','경기순환','재고순환','Export Flash','수급','ATH','데이터 상태']
@@ -175,12 +175,11 @@ def render_workspace():
         product=d.selectbox('대표품목',['전체',*dims['product'].drop_duplicates().tolist()],key='product_'+item+'_'+middle)
     if cycle:
         bridge=DATA/'industry_export_bridge.csv'
-        options=query(path,mtime,'select distinct ksic_code,ksic_name from mart_kosis_cycle_monthly order by ksic_code')
-        if bridge.exists():
-            links=pd.read_csv(bridge);codes=links.ksic_code.astype(str).unique();options=options[options.ksic_code.isin(codes)]
+        links=pd.read_csv(bridge) if bridge.exists() else pd.DataFrame()
+        options=cycle_options(query(path,mtime,'select distinct ksic_code from mart_kosis_cycle_monthly order by ksic_code'),links)
         if options.empty:st.info('산업활동 연결 자료가 없습니다.');return
         preferred='C261' if 'C261' in options.ksic_code.tolist() else options.ksic_code.iloc[0]
-        if bridge.exists() and item!='전체':
+        if not links.empty and item!='전체':
             linked=links.loc[links.export_item==item,'ksic_code'].astype(str).tolist()
             if linked and linked[0] in options.ksic_code.tolist():preferred=linked[0]
             elif item==KCONTENT:st.info('K콘텐츠에는 직접 연결된 제조업 KSIC가 없습니다. 아래 통계는 직접 선택한 제조업 업종의 자료입니다.')
@@ -190,13 +189,13 @@ def render_workspace():
         last=view.iloc[-1];cols=st.columns(4)
         for col,prefix,title in zip(cols,['production','shipment','inventory','gap'],['생산','출하','재고','출하 − 재고']):col.metric(title+' '+basis,percent(last[prefix+'_'+basis.lower()]) if prefix!='gap' else number(last['gap_'+basis.lower()])+'%p')
         fig=go.Figure()
-        for field,color,label in [('production','#087f72','생산'),('shipment','#6486c5','출하'),('inventory','#d0a052','재고')]:fig.add_trace(go.Scatter(x=view.date,y=view[field+'_'+basis.lower()],name=label,mode='lines',line_color=color,connectgaps=False))
-        st.plotly_chart(layout(fig,'생산·출하·재고 성장률','%'),use_container_width=True)
+        for field,color,label in [('production','#087f72','생산'),('shipment','#6486c5','출하'),('inventory','#d0a052','재고')]:fig.add_trace(go.Scatter(x=view.date,y=view[field+'_'+basis.lower()],name=label+' '+basis,mode='lines',line_color=color,connectgaps=False))
+        st.plotly_chart(layout(fig,'생산·출하·재고 성장률 · '+basis,'%'),use_container_width=True)
         if page=='재고순환':
-            signals=query(path,mtime,'select * from mart_industry_signal_monthly where date=(select max(date) from mart_industry_signal_monthly where date<=?)',(end+'-31',))
+            signals=industry_cycles(query(path,mtime,'select * from mart_kosis_cycle_monthly order by date'),links,end,basis) if not links.empty else pd.DataFrame()
             if not signals.empty:
-                fig=go.Figure(go.Scatter(x=signals.shipment_yoy,y=signals.inventory_yoy,text=signals.item20,mode='markers+text',marker=dict(size=9,color='#087f72'),textposition='top center'))
-                fig.add_hline(y=0,line_dash='dash');fig.add_vline(x=0,line_dash='dash');fig=layout(fig,'산업별 재고순환 · YoY 고정','재고 YoY (%)');fig.update_xaxes(title='출하 YoY (%)');st.plotly_chart(fig,use_container_width=True)
+                fig=go.Figure(go.Scatter(x=signals.shipment_rate,y=signals.inventory_rate,text=signals.item20,mode='markers+text',marker=dict(size=9,color='#087f72'),textposition='top center'))
+                fig.add_hline(y=0,line_dash='dash');fig.add_vline(x=0,line_dash='dash');fig=layout(fig,'산업별 재고순환 · '+basis,'재고 '+basis+' (%)');fig.update_xaxes(title='출하 '+basis+' (%)');st.plotly_chart(fig,use_container_width=True)
                 st.dataframe(signals,use_container_width=True,hide_index=True)
         st.caption('KOSIS 광업제조업동향. MoM은 원지수 기준이며 계절성이 포함됩니다. 수출 대상국 필터는 적용되지 않습니다.')
         downloads(raw_columns(period_rows(raw,start,end)),view,meta,'cycle',ksic=code,basis=basis,start=start,end=end)
@@ -225,7 +224,7 @@ def render_workspace():
                 ts=trade_series(group);point=ts[ts.date==last.date]
                 if not point.empty:records.append(dict(item20=name,export_usd=point.iloc[0].export_usd,yoy_pct=point.iloc[0].yoy,mom_pct=point.iloc[0].mom))
             ranks=pd.DataFrame(records)
-        if not ranks.empty:st.subheader('품목별 수출 모멘텀 · 공식 Top20');st.dataframe(ranks.sort_values('yoy_pct' if basis=='YoY' else 'mom_pct',ascending=False),use_container_width=True,hide_index=True)
+        if not ranks.empty:st.subheader('품목별 수출 모멘텀 · 공식 Top20 · '+basis);st.dataframe(ranks.sort_values('yoy_pct' if basis=='YoY' else 'mom_pct',ascending=False),use_container_width=True,hide_index=True)
     original=raw_columns(period_rows(raw,start,end));downloads(original,view,meta,'export',item=item,country=country,middle=middle,product=product,start=start,end=end)
     st.subheader('월별 원자료와 성장률');st.dataframe(view.sort_values('date',ascending=False),use_container_width=True,hide_index=True)
     with st.expander('데이터 범위와 산출 기준'):
