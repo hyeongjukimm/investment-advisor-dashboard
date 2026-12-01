@@ -3,7 +3,22 @@ import sqlite3
 import pandas as pd
 import pytest
 from content_trade import build_content_mart,load_content_mapping,MAPPING
-from research_data import trade_series,period_rows,source_csv,raw_columns,trade_rows
+from research_data import trade_series,period_rows,source_csv,raw_columns,trade_rows,recover_snapshot_parts
+import hashlib,io,json
+
+def test_cloud_snapshot_recovers_only_verified_content_addressed_parts(tmp_path,monkeypatch):
+    content=b'verified snapshot part';digest=hashlib.sha256(content).hexdigest();name='share_snapshot.sqlite.gz.part-'+digest
+    packed=tmp_path/'share_snapshot.sqlite.gz';packed.write_text(json.dumps({'format':'sqlite-gzip-parts-v1','parts':[{'name':name,'sha256':digest}]}))
+    monkeypatch.setattr('research_data.tempfile.gettempdir',lambda:str(tmp_path/'cache'))
+    seen=[]
+    def fetch(url,timeout):seen.append(url);return io.BytesIO(content)
+    monkeypatch.setattr('research_data.urllib.request.urlopen',fetch)
+    recovered=recover_snapshot_parts(packed)
+    assert (recovered.parent/name).read_bytes()==content
+    assert len(seen)==1 and seen[0].endswith(name)
+    recover_snapshot_parts(packed);assert len(seen)==1
+    packed.write_text(json.dumps({'format':'sqlite-gzip-parts-v1','parts':[{'name':'../outside','sha256':digest}]}))
+    with pytest.raises(ValueError):recover_snapshot_parts(packed)
 
 def test_content_hs_revision_does_not_double_count_legacy_residuals(tmp_path):
     raw=tmp_path/'raw.sqlite';mart=tmp_path/'mart.sqlite'

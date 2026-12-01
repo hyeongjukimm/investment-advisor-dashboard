@@ -48,6 +48,12 @@ PROVISIONAL_CACHE = DATA_DIR / "export_provisional.csv"
 # Keep the former analysis tools available while making the approved workspace
 # the default Streamlit entrypoint. Collection and Mart modules stay unchanged.
 if st.query_params.get("view") != "legacy":
+    import sys
+    if str(BASE_DIR) not in sys.path:
+        sys.path.insert(0, str(BASE_DIR))
+    importlib.invalidate_caches()
+    importlib.reload(importlib.import_module("research_data"))
+    importlib.reload(importlib.import_module("research_workspace"))
     from research_workspace import render_workspace
     render_workspace()
     st.stop()

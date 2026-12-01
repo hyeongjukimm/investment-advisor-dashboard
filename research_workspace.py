@@ -1,13 +1,13 @@
 """Approved research workspace implemented with native Streamlit controls."""
 from __future__ import annotations
-import html,json,os
+import html,json,os,tempfile
 from pathlib import Path
 import pandas as pd
 import plotly.graph_objects as go
 from plotly.subplots import make_subplots
 import streamlit as st
 from snapshot_storage import materialize_snapshot
-from research_data import bounds,metadata,read_sql,table_exists,trade_rows,trade_series,period_rows,source_csv,raw_columns,cycle_series,market_input
+from research_data import bounds,metadata,read_sql,table_exists,trade_rows,trade_series,period_rows,source_csv,raw_columns,cycle_series,market_input,recover_snapshot_parts
 
 ROOT=Path(__file__).resolve().parent;DATA=ROOT/'data'
 PAGES=['종합현황','품목 모니터','경기순환','재고순환','Export Flash','수급','ATH','데이터 상태']
@@ -24,7 +24,13 @@ def resolve_workspace_mart():
     for p in [DATA/'investment_mart.sqlite',DATA/'share_snapshot.sqlite']:
         if p.exists():candidates.append(p)
     packed=DATA/'share_snapshot.sqlite.gz'
-    if packed.exists():candidates.append(materialize_snapshot(packed))
+    if packed.exists():
+        try:
+            candidates.append(materialize_snapshot(recover_snapshot_parts(packed)))
+            st.session_state.pop('workspace_snapshot_error',None)
+        except (OSError,ValueError) as e:
+            st.session_state['workspace_snapshot_error']=str(e)
+            candidates.extend(Path(tempfile.gettempdir()).glob('export-mart-*.sqlite'))
     ready=[]
     for p in candidates:
         try:ready.append((metadata(p).get('built_at',''),p))
@@ -109,7 +115,8 @@ def render_workspace():
         st.divider();st.caption('MACRO → INDUSTRY → PRODUCT')
         st.link_button('기존 고급 분석 열기','?view=legacy',use_container_width=True)
     with st.spinner('검증된 분석 Mart를 불러오는 중…'):mart=resolve_workspace_mart()
-    if mart is None:st.error('분석 Mart가 없습니다. 기존 데이터 갱신 작업의 공유 스냅샷을 확인하세요.');return
+    if mart is None:st.error('분석 Mart를 준비하지 못했습니다. 분할 데이터 파일의 배포가 끝난 뒤 다시 읽어주세요.');return
+    if st.session_state.get('workspace_snapshot_error'):st.warning('새 스냅샷 확인 중 오류가 있어 마지막 정상 데이터를 유지합니다. '+st.session_state['workspace_snapshot_error'])
     path=str(mart);mtime=mart.stat().st_mtime_ns;meta=metadata(path);lo,hi=bounds(path);_,khi=bounds(path,True)
     meta['latest_export_month']=hi;meta['latest_kosis_month']=khi
     refresh=disk_json('refresh_status.json');provisional=disk_json('provisional_status.json');upstream=refresh.get('snapshot',{})

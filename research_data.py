@@ -1,11 +1,43 @@
 """Data access and calculations shared by the Streamlit research workspace."""
 from __future__ import annotations
-import json,sqlite3
+import hashlib,json,os,shutil,sqlite3,tempfile,urllib.request
 from pathlib import Path
 import numpy as np
 import pandas as pd
 
 SOURCE_COLUMNS=['date','country_code','item20','middle_category','category','product','hsk10','hsk_name','ksic_code','ksic_name','export_usd','export_weight','import_usd','import_weight','balance_usd','production_index','shipment_index','inventory_index','observed_hs_rows','scope_note']
+def recover_snapshot_parts(packed):
+    """Recover content-addressed public shards during a Cloud source hot deploy."""
+    packed=Path(packed)
+    try:manifest=json.loads(packed.read_text())
+    except (ValueError,UnicodeDecodeError):return packed
+    if manifest.get('format')!='sqlite-gzip-parts-v1':raise ValueError('잘못된 스냅샷 manifest')
+    parts=manifest.get('parts',[])
+    if not parts:raise ValueError('스냅샷 분할 목록이 비어 있습니다.')
+    for part in parts:
+        name=part['name'];digest=part['sha256']
+        if name!='share_snapshot.sqlite.gz.part-'+digest or len(digest)!=64 or any(ch not in '0123456789abcdef' for ch in digest):raise ValueError('잘못된 분할 파일 경로')
+    if all((packed.parent/p['name']).is_file() for p in parts):return packed
+    cache=Path(tempfile.gettempdir())/'ia-part-cache'/hashlib.sha256(packed.read_bytes()).hexdigest();cache.mkdir(parents=True,exist_ok=True)
+    for part in parts:
+        target=cache/part['name']
+        if target.exists():continue
+        source=packed.parent/part['name']
+        with tempfile.NamedTemporaryFile(dir=cache,delete=False) as out:temporary=Path(out.name)
+        try:
+            if source.is_file():shutil.copyfile(source,temporary)
+            else:
+                url='https://raw.githubusercontent.com/hyeongjukimm/investment-advisor-dashboard/main/data/'+part['name']
+                with urllib.request.urlopen(url,timeout=90) as response,temporary.open('wb') as out:shutil.copyfileobj(response,out,1024*1024)
+            digest=hashlib.sha256()
+            with temporary.open('rb') as inp:
+                while chunk:=inp.read(1024*1024):digest.update(chunk)
+            if digest.hexdigest()!=part['sha256']:raise ValueError('분할 파일 SHA256 검증 실패')
+            os.replace(temporary,target)
+        finally:temporary.unlink(missing_ok=True)
+    pointer=cache/packed.name
+    if not pointer.exists():pointer.write_bytes(packed.read_bytes())
+    return pointer
 def read_sql(path,sql,params=()):
     with sqlite3.connect(f'file:{Path(path).resolve()}?mode=ro',uri=True) as c:return pd.read_sql_query(sql,c,params=params)
 def table_exists(path,table):return not read_sql(path,"select name from sqlite_master where type='table' and name=?",(table,)).empty
