@@ -1,13 +1,13 @@
 {
   "product": {
     "ok": true,
-    "rows": 462,
-    "latest_month": "2026-11-01"
+    "rows": 473,
+    "latest_month": "2026-12-01"
   },
   "country": {
     "ok": true,
-    "rows": 462,
-    "latest_month": "2026-11-01"
+    "rows": 473,
+    "latest_month": "2026-12-01"
   },
-  "fetched_at": "2026-12-10T14:18:27+00:00"
+  "fetched_at": "2026-12-11T12:01:00+00:00"
 }
