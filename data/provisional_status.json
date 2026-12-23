@@ -1,13 +1,11 @@
 {
   "product": {
-    "ok": true,
-    "rows": 484,
-    "latest_month": "2026-12-01"
+    "ok": false,
+    "error": "ConnectTimeout"
   },
   "country": {
-    "ok": true,
-    "rows": 484,
-    "latest_month": "2026-12-01"
+    "ok": false,
+    "error": "ConnectTimeout"
   },
-  "fetched_at": "2026-12-23T14:46:53+00:00"
+  "fetched_at": "2026-12-23T16:38:09+00:00"
 }
